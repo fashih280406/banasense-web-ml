@@ -341,7 +341,7 @@
   <section id="kamera" aria-label="Deteksi lewat kamera atau gambar">
     <h2>Deteksi lewat kamera / gambar</h2>
     <p class="lead">Pengganti ESP + sensor warna. Kamera (atau gambar yang diunggah) dicek dulu dengan model deteksi objek <b>COCO-SSD</b> — hanya pisang yang boleh lanjut. Warna rata-rata pisang dibaca, hue dihitung, lalu datanya dikirim ke MQTT untuk diolah Colab menjadi data bersih dan diteruskan ke Power&nbsp;BI. Warna kamera tergantung pencahayaan, jadi arahkan pisang ke cahaya yang terang dan merata.</p>
-    <p class="lead" style="font-size:14.5px;margin-top:-8px">Prediksi ML di tab ini memakai <b>model khusus kamera</b> yang terkalibrasi ke skala warna kamera, dilatih dari dataset publik <b>BananaImageBD</b> (CC-BY-4.0, data sekunder) dengan akurasi test <b>95,7%</b> pada dataset itu. Hasil kamera nyata tetap tergantung pencahayaan. Mode ESP tetap memakai model sensor TCS3200.</p>
+    <p class="lead" style="font-size:14.5px;margin-top:-8px">Prediksi ML di tab ini memakai <b>model khusus kamera</b> yang terkalibrasi ke skala warna kamera, dilatih dari dataset publik <b>BananaImageBD</b> (CC-BY-4.0, data sekunder) dengan akurasi test <b>96,3%</b> pada dataset itu. Hasil kamera nyata tetap tergantung pencahayaan. Mode ESP tetap memakai model sensor TCS3200.</p>
     <div class="cam-grid">
       <div class="card">
         <div class="stage-box" id="stageBox">
@@ -603,94 +603,119 @@
     path.push("sudut_warna = " + fmt(hue) + "° > 75 → daun Mentah");
     return { label:"Mentah", cls:"mentah", leaf:"mentah-hue", path:path };
   }
-  /* model khusus kamera v3 (terkalibrasi skala warna kamera + fitur
-     proporsi bercak gelap), dilatih dari dataset publik BananaImageBD
-     (CC-BY-4.0, data sekunder), akurasi test 95,7%.
+  /* model khusus kamera v4 (terkalibrasi skala warna kamera + fitur
+     proporsi bercak cokelat-gelap, termasuk bercak yang terangkat
+     jadi abu-cokelat saat difoto lewat layar HP), dilatih dari dataset publik BananaImageBD
+     (CC-BY-4.0, data sekunder), akurasi test 96,3%.
      HANYA untuk tab Mode Kamera/Gambar; mode ESP tetap pohon sensor di atas. */
   function predictKamera(r, g, b, hue, bercak) {
-  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-  const sat = mx > 0 ? (mx - mn) / mx * 100 : 0;
-  const r_per_g = r / Math.max(g, 1);
-  const terang = (r + g + b) / 3;
-  bercak = (typeof bercak === "number" && isFinite(bercak)) ? bercak : 0;
-  const jalur = [];
-  if (hue <= 58.8465) { jalur.push("hue <= 58.8465");
-    if (bercak <= 0.0837) { jalur.push("bercak <= 0.0837");
-      if (r_per_g <= 1.1564) { jalur.push("r_per_g <= 1.1564");
-        if (bercak <= 0.0706) { jalur.push("bercak <= 0.0706");
-          if (terang <= 101.7781) { jalur.push("terang <= 101.7781");
-            return {label:"Setengah matang", jalur:jalur};
-          } else { jalur.push("terang > 101.7781");
-            if (r_per_g <= 1.1212) { jalur.push("r_per_g <= 1.1212");
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const sat = mx > 0 ? (mx - mn) / mx * 100 : 0;
+    const r_per_g = r / Math.max(g, 1);
+    const terang = (r + g + b) / 3;
+    bercak = (typeof bercak === "number" && isFinite(bercak)) ? bercak : 0;
+    const jalur = [];
+    if (r_per_g <= 0.9919) { jalur.push("r_per_g <= 0.9919");
+      if (terang <= 38.5764) { jalur.push("terang <= 38.5764");
+        return {label:"Terlalu matang", jalur:jalur};
+      } else { jalur.push("terang > 38.5764");
+        return {label:"Mentah", jalur:jalur};
+      }
+    } else { jalur.push("r_per_g > 0.9919");
+      if (hue <= 49.7037) { jalur.push("hue <= 49.7037");
+        if (hue <= 42.169) { jalur.push("hue <= 42.169");
+          if (terang <= 143.1551) { jalur.push("terang <= 143.1551");
+            if (sat <= 58.1093) { jalur.push("sat <= 58.1093");
+              if (terang <= 136.4022) { jalur.push("terang <= 136.4022");
+                return {label:"Terlalu matang", jalur:jalur};
+              } else { jalur.push("terang > 136.4022");
+                if (r_per_g <= 1.1361) { jalur.push("r_per_g <= 1.1361");
+                  return {label:"Terlalu matang", jalur:jalur};
+                } else { jalur.push("r_per_g > 1.1361");
+                  return {label:"Matang", jalur:jalur};
+                }
+              }
+            } else { jalur.push("sat > 58.1093");
+              if (terang <= 89.2302) { jalur.push("terang <= 89.2302");
+                return {label:"Terlalu matang", jalur:jalur};
+              } else { jalur.push("terang > 89.2302");
+                return {label:"Matang", jalur:jalur};
+              }
+            }
+          } else { jalur.push("terang > 143.1551");
+            if (hue <= 41.9353) { jalur.push("hue <= 41.9353");
+              return {label:"Matang", jalur:jalur};
+            } else { jalur.push("hue > 41.9353");
+              if (bercak <= 0.012) { jalur.push("bercak <= 0.012");
+                return {label:"Matang", jalur:jalur};
+              } else { jalur.push("bercak > 0.012");
+                return {label:"Terlalu matang", jalur:jalur};
+              }
+            }
+          }
+        } else { jalur.push("hue > 42.169");
+          if (terang <= 81.5842) { jalur.push("terang <= 81.5842");
+            if (sat <= 81.0592) { jalur.push("sat <= 81.0592");
+              return {label:"Terlalu matang", jalur:jalur};
+            } else { jalur.push("sat > 81.0592");
               return {label:"Setengah matang", jalur:jalur};
-            } else { jalur.push("r_per_g > 1.1212");
-              return {label:"Matang", jalur:jalur};
+            }
+          } else { jalur.push("terang > 81.5842");
+            if (terang <= 98.8667) { jalur.push("terang <= 98.8667");
+              if (sat <= 85.2011) { jalur.push("sat <= 85.2011");
+                if (sat <= 45.6835) { jalur.push("sat <= 45.6835");
+                  return {label:"Terlalu matang", jalur:jalur};
+                } else { jalur.push("sat > 45.6835");
+                  return {label:"Setengah matang", jalur:jalur};
+                }
+              } else { jalur.push("sat > 85.2011");
+                return {label:"Matang", jalur:jalur};
+              }
+            } else { jalur.push("terang > 98.8667");
+              if (sat <= 35.6691) { jalur.push("sat <= 35.6691");
+                if (r_per_g <= 1.0891) { jalur.push("r_per_g <= 1.0891");
+                  return {label:"Setengah matang", jalur:jalur};
+                } else { jalur.push("r_per_g > 1.0891");
+                  return {label:"Matang", jalur:jalur};
+                }
+              } else { jalur.push("sat > 35.6691");
+                return {label:"Matang", jalur:jalur};
+              }
             }
           }
-        } else { jalur.push("bercak > 0.0706");
-          if (sat <= 70.9426) { jalur.push("sat <= 70.9426");
-            return {label:"Setengah matang", jalur:jalur};
-          } else { jalur.push("sat > 70.9426");
-            if (r_per_g <= 1.0955) { jalur.push("r_per_g <= 1.0955");
+        }
+      } else { jalur.push("hue > 49.7037");
+        if (sat <= 28.3847) { jalur.push("sat <= 28.3847");
+          return {label:"Terlalu matang", jalur:jalur};
+        } else { jalur.push("sat > 28.3847");
+          if (terang <= 76.8444) { jalur.push("terang <= 76.8444");
+            if (hue <= 56.4285) { jalur.push("hue <= 56.4285");
+              return {label:"Terlalu matang", jalur:jalur};
+            } else { jalur.push("hue > 56.4285");
+              if (terang <= 56.0852) { jalur.push("terang <= 56.0852");
+                return {label:"Terlalu matang", jalur:jalur};
+              } else { jalur.push("terang > 56.0852");
+                return {label:"Mentah", jalur:jalur};
+              }
+            }
+          } else { jalur.push("terang > 76.8444");
+            if (hue <= 59.5311) { jalur.push("hue <= 59.5311");
+              if (terang <= 151.5419) { jalur.push("terang <= 151.5419");
+                return {label:"Setengah matang", jalur:jalur};
+              } else { jalur.push("terang > 151.5419");
+                if (sat <= 42.8694) { jalur.push("sat <= 42.8694");
+                  return {label:"Setengah matang", jalur:jalur};
+                } else { jalur.push("sat > 42.8694");
+                  return {label:"Matang", jalur:jalur};
+                }
+              }
+            } else { jalur.push("hue > 59.5311");
               return {label:"Mentah", jalur:jalur};
-            } else { jalur.push("r_per_g > 1.0955");
-              return {label:"Terlalu matang", jalur:jalur};
-            }
-          }
-        }
-      } else { jalur.push("r_per_g > 1.1564");
-        if (terang <= 96.8029) { jalur.push("terang <= 96.8029");
-          if (hue <= 48.7255) { jalur.push("hue <= 48.7255");
-            if (terang <= 82.5823) { jalur.push("terang <= 82.5823");
-              return {label:"Terlalu matang", jalur:jalur};
-            } else { jalur.push("terang > 82.5823");
-              return {label:"Matang", jalur:jalur};
-            }
-          } else { jalur.push("hue > 48.7255");
-            return {label:"Setengah matang", jalur:jalur};
-          }
-        } else { jalur.push("terang > 96.8029");
-          if (r_per_g <= 1.3607) { jalur.push("r_per_g <= 1.3607");
-            return {label:"Matang", jalur:jalur};
-          } else { jalur.push("r_per_g > 1.3607");
-            if (bercak <= 0.0467) { jalur.push("bercak <= 0.0467");
-              return {label:"Matang", jalur:jalur};
-            } else { jalur.push("bercak > 0.0467");
-              return {label:"Terlalu matang", jalur:jalur};
             }
           }
         }
       }
-    } else { jalur.push("bercak > 0.0837");
-      if (hue <= 54.2954) { jalur.push("hue <= 54.2954");
-        if (terang <= 91.4972) { jalur.push("terang <= 91.4972");
-          return {label:"Terlalu matang", jalur:jalur};
-        } else { jalur.push("terang > 91.4972");
-          if (hue <= 41.4865) { jalur.push("hue <= 41.4865");
-            return {label:"Terlalu matang", jalur:jalur};
-          } else { jalur.push("hue > 41.4865");
-            return {label:"Setengah matang", jalur:jalur};
-          }
-        }
-      } else { jalur.push("hue > 54.2954");
-        if (sat <= 57.5895) { jalur.push("sat <= 57.5895");
-          return {label:"Terlalu matang", jalur:jalur};
-        } else { jalur.push("sat > 57.5895");
-          if (sat <= 81.1972) { jalur.push("sat <= 81.1972");
-            return {label:"Mentah", jalur:jalur};
-          } else { jalur.push("sat > 81.1972");
-            return {label:"Setengah matang", jalur:jalur};
-          }
-        }
-      }
     }
-  } else { jalur.push("hue > 58.8465");
-    if (bercak <= 0.4162) { jalur.push("bercak <= 0.4162");
-      return {label:"Mentah", jalur:jalur};
-    } else { jalur.push("bercak > 0.4162");
-      return {label:"Terlalu matang", jalur:jalur};
-    }
-  }
   }
   var CLS_LABEL = { "Mentah":"mentah", "Setengah matang":"setengah",
                     "Matang":"matang", "Terlalu matang":"terlalu" };
@@ -1057,24 +1082,28 @@
     var data = canvas.getContext("2d").getImageData(x, y, w, h).data;
     var step = Math.max(1, Math.floor((w * h) / 20000));
     var sr=0, sg=0, sb=0, n=0, fr=0, fg=0, fb=0, fn=0;
-    var jmlGelap=0, jmlBercakBasis=0;
+    var jmlCokelat=0, jmlBercakBasis=0;
     for (var i = 0; i < w * h; i += step){
       var r = data[i*4], g = data[i*4+1], b = data[i*4+2];
       sr+=r; sg+=g; sb+=b; n++;
       /* utamakan piksel berwarna (kulit pisang), abaikan latar pucat/gelap */
       var mx = Math.max(r,g,b), mn = Math.min(r,g,b);
       if (mx - mn >= 25 && mx >= 35){ fr+=r; fg+=g; fb+=b; fn++; }
-      /* fitur bercak v3 — rumus persis training:
+      /* fitur bercak v4 — rumus persis training:
          berwarna: saturasi>=0,25 dan 25<=max<=250;
-         gelap: 8<=max<=50, R>=G-5, G>=B-5, R-B>=5;
-         bercak = gelap / (berwarna ATAU gelap) */
+         cokelat-gelap: max<=110, hue piksel 5..42, saturasi>=0,25, R>G>B
+           (menangkap bercak hitam yang terangkat jadi cokelat gelap
+            saat difoto lewat layar HP, bukan cuma hitam pekat);
+         bercak = cokelat / (berwarna ATAU cokelat) */
       var satPiksel = mx > 0 ? (mx - mn) / mx : 0;
       var berwarna = satPiksel >= 0.25 && mx >= 25 && mx <= 250;
-      var gelap = mx >= 8 && mx <= 50 && r >= g - 5 && g >= b - 5 && (r - b) >= 5;
-      if (gelap) jmlGelap++;
-      if (berwarna || gelap) jmlBercakBasis++;
+      var huePiksel = rgbToHue(r, g, b);
+      var cokelat = mx <= 110 && huePiksel >= 5 && huePiksel <= 42 &&
+                    satPiksel >= 0.25 && r > g && g > b;
+      if (cokelat) jmlCokelat++;
+      if (berwarna || cokelat) jmlBercakBasis++;
     }
-    var bercak = jmlBercakBasis > 0 ? jmlGelap / jmlBercakBasis : 0;
+    var bercak = jmlBercakBasis > 0 ? jmlCokelat / jmlBercakBasis : 0;
     if (fn >= Math.max(20, n * 0.05))
       return { r:Math.round(fr/fn), g:Math.round(fg/fn), b:Math.round(fb/fn), bercak:bercak };
     return { r:Math.round(sr/n), g:Math.round(sg/n), b:Math.round(sb/n), bercak:bercak };
@@ -1170,7 +1199,7 @@
         var col = averageColor(canvas, det.bbox);
         var hue = rgbToHue(col.r, col.g, col.b);
         var status = statusFromHue(hue); /* status aturan hue yang dikirim ke MQTT: tetap */
-        var hasil = hasilKamera(col.r, col.g, col.b, hue, col.bercak); /* prediksi ML: model kamera v3 */
+        var hasil = hasilKamera(col.r, col.g, col.b, hue, col.bercak); /* prediksi ML: model kamera v4 */
         renderCamResult(col.r, col.g, col.b, hue, status, hasil, det, col.bercak);
         $("camStatus").textContent = "Pisang terdeteksi — mengirim data ke MQTT…";
         return publishReading(col.r, col.g, col.b, hue, status, sumber, col.bercak)
