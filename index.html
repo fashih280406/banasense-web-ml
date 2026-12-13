@@ -341,7 +341,7 @@
   <section id="kamera" aria-label="Deteksi lewat kamera atau gambar">
     <h2>Deteksi lewat kamera / gambar</h2>
     <p class="lead">Pengganti ESP + sensor warna. Kamera (atau gambar yang diunggah) dicek dulu dengan model deteksi objek <b>COCO-SSD</b> — hanya pisang yang boleh lanjut. Warna rata-rata pisang dibaca, hue dihitung, lalu datanya dikirim ke MQTT untuk diolah Colab menjadi data bersih dan diteruskan ke Power&nbsp;BI. Warna kamera tergantung pencahayaan, jadi arahkan pisang ke cahaya yang terang dan merata.</p>
-    <p class="lead" style="font-size:14.5px;margin-top:-8px">Prediksi ML di tab ini memakai <b>model khusus kamera</b> yang terkalibrasi ke skala warna kamera, dilatih dari dataset publik <b>BananaImageBD</b> (CC-BY-4.0, data sekunder) dengan akurasi test <b>96,3%</b> pada dataset itu. Hasil kamera nyata tetap tergantung pencahayaan. Mode ESP tetap memakai model sensor TCS3200.</p>
+    <p class="lead" style="font-size:14.5px;margin-top:-8px">Prediksi ML di tab ini memakai <b>model khusus kamera</b> yang terkalibrasi ke skala warna kamera, dilatih dari dataset publik <b>BananaImageBD</b> (CC-BY-4.0, data sekunder) dengan akurasi test <b>95,7%</b> pada dataset itu. Hasil kamera nyata tetap tergantung pencahayaan. Mode ESP tetap memakai model sensor TCS3200.</p>
     <div class="cam-grid">
       <div class="card">
         <div class="stage-box" id="stageBox">
@@ -384,6 +384,7 @@
           <div><div class="k">Sudut warna / hue</div><div class="v" id="camHue">–<small> °</small></div></div>
           <div><div class="k">Status (aturan hue)</div><div class="v" id="camStatusVal" style="font-size:20px;padding-top:4px">—</div></div>
           <div><div class="k">Prediksi ML (model kamera)</div><div class="v" id="camMlVal" style="font-size:20px;padding-top:4px">—</div></div>
+          <div><div class="k">Bercak gelap</div><div class="v" id="camBercak" style="font-size:20px;padding-top:4px">—</div></div>
         </div>
         <p class="lead" style="margin:16px 0 0;font-size:14.5px">Data yang dikirim persis format ESP: <span class="mono">{"r","g","b","hue","status","sumber"}</span> ke topik <span class="mono">pcr/24trkb/kelompok6</span>. Colab sel 6 membersihkannya, memprediksi, menyimpan ke MongoDB, lalu push ke Power&nbsp;BI. Hasilnya juga muncul di dashboard, grafik, dan riwayat di bawah sebagai sumber <b>KAMERA</b> / <b>UPLOAD</b>.</p>
       </div>
@@ -602,71 +603,100 @@
     path.push("sudut_warna = " + fmt(hue) + "° > 75 → daun Mentah");
     return { label:"Mentah", cls:"mentah", leaf:"mentah-hue", path:path };
   }
-  /* model khusus kamera v2 (terkalibrasi skala warna kamera, tahan variasi
-     pencahayaan), dilatih dari dataset publik BananaImageBD (CC-BY-4.0,
-     data sekunder), akurasi test 96,3%.
+  /* model khusus kamera v3 (terkalibrasi skala warna kamera + fitur
+     proporsi bercak gelap), dilatih dari dataset publik BananaImageBD
+     (CC-BY-4.0, data sekunder), akurasi test 95,7%.
      HANYA untuk tab Mode Kamera/Gambar; mode ESP tetap pohon sensor di atas. */
-  function predictKamera(r, g, b, hue) {
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    const sat = mx > 0 ? (mx - mn) / mx * 100 : 0;
-    const r_per_g = r / Math.max(g, 1);
-    const terang = (r + g + b) / 3;
-    const jalur = [];
-    if (hue <= 58.8465) { jalur.push("hue <= 58.8465");
-      if (terang <= 80.0684) { jalur.push("terang <= 80.0684");
-        if (sat <= 84.7538) { jalur.push("sat <= 84.7538");
-          if (hue <= 56.3296) { jalur.push("hue <= 56.3296");
-            return {label:"Terlalu matang", jalur:jalur};
-          } else { jalur.push("hue > 56.3296");
-            if (sat <= 52.0465) { jalur.push("sat <= 52.0465");
-              return {label:"Terlalu matang", jalur:jalur};
-            } else { jalur.push("sat > 52.0465");
+  function predictKamera(r, g, b, hue, bercak) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  const sat = mx > 0 ? (mx - mn) / mx * 100 : 0;
+  const r_per_g = r / Math.max(g, 1);
+  const terang = (r + g + b) / 3;
+  bercak = (typeof bercak === "number" && isFinite(bercak)) ? bercak : 0;
+  const jalur = [];
+  if (hue <= 58.8465) { jalur.push("hue <= 58.8465");
+    if (bercak <= 0.0837) { jalur.push("bercak <= 0.0837");
+      if (r_per_g <= 1.1564) { jalur.push("r_per_g <= 1.1564");
+        if (bercak <= 0.0706) { jalur.push("bercak <= 0.0706");
+          if (terang <= 101.7781) { jalur.push("terang <= 101.7781");
+            return {label:"Setengah matang", jalur:jalur};
+          } else { jalur.push("terang > 101.7781");
+            if (r_per_g <= 1.1212) { jalur.push("r_per_g <= 1.1212");
+              return {label:"Setengah matang", jalur:jalur};
+            } else { jalur.push("r_per_g > 1.1212");
+              return {label:"Matang", jalur:jalur};
+            }
+          }
+        } else { jalur.push("bercak > 0.0706");
+          if (sat <= 70.9426) { jalur.push("sat <= 70.9426");
+            return {label:"Setengah matang", jalur:jalur};
+          } else { jalur.push("sat > 70.9426");
+            if (r_per_g <= 1.0955) { jalur.push("r_per_g <= 1.0955");
               return {label:"Mentah", jalur:jalur};
-            }
-          }
-        } else { jalur.push("sat > 84.7538");
-          return {label:"Setengah matang", jalur:jalur};
-        }
-      } else { jalur.push("terang > 80.0684");
-        if (r_per_g <= 1.1564) { jalur.push("r_per_g <= 1.1564");
-          if (r_per_g <= 1.1377) { jalur.push("r_per_g <= 1.1377");
-            if (terang <= 117.5263) { jalur.push("terang <= 117.5263");
-              return {label:"Setengah matang", jalur:jalur};
-            } else { jalur.push("terang > 117.5263");
-              return {label:"Matang", jalur:jalur};
-            }
-          } else { jalur.push("r_per_g > 1.1377");
-            if (terang <= 101.0948) { jalur.push("terang <= 101.0948");
-              return {label:"Setengah matang", jalur:jalur};
-            } else { jalur.push("terang > 101.0948");
-              return {label:"Matang", jalur:jalur};
-            }
-          }
-        } else { jalur.push("r_per_g > 1.1564");
-          if (terang <= 97.0212) { jalur.push("terang <= 97.0212");
-            if (hue <= 42.6257) { jalur.push("hue <= 42.6257");
+            } else { jalur.push("r_per_g > 1.0955");
               return {label:"Terlalu matang", jalur:jalur};
-            } else { jalur.push("hue > 42.6257");
-              return {label:"Setengah matang", jalur:jalur};
             }
-          } else { jalur.push("terang > 97.0212");
+          }
+        }
+      } else { jalur.push("r_per_g > 1.1564");
+        if (terang <= 96.8029) { jalur.push("terang <= 96.8029");
+          if (hue <= 48.7255) { jalur.push("hue <= 48.7255");
+            if (terang <= 82.5823) { jalur.push("terang <= 82.5823");
+              return {label:"Terlalu matang", jalur:jalur};
+            } else { jalur.push("terang > 82.5823");
+              return {label:"Matang", jalur:jalur};
+            }
+          } else { jalur.push("hue > 48.7255");
+            return {label:"Setengah matang", jalur:jalur};
+          }
+        } else { jalur.push("terang > 96.8029");
+          if (r_per_g <= 1.3607) { jalur.push("r_per_g <= 1.3607");
             return {label:"Matang", jalur:jalur};
+          } else { jalur.push("r_per_g > 1.3607");
+            if (bercak <= 0.0467) { jalur.push("bercak <= 0.0467");
+              return {label:"Matang", jalur:jalur};
+            } else { jalur.push("bercak > 0.0467");
+              return {label:"Terlalu matang", jalur:jalur};
+            }
           }
         }
       }
-    } else { jalur.push("hue > 58.8465");
-      if (terang <= 42.6023) { jalur.push("terang <= 42.6023");
-        return {label:"Terlalu matang", jalur:jalur};
-      } else { jalur.push("terang > 42.6023");
-        return {label:"Mentah", jalur:jalur};
+    } else { jalur.push("bercak > 0.0837");
+      if (hue <= 54.2954) { jalur.push("hue <= 54.2954");
+        if (terang <= 91.4972) { jalur.push("terang <= 91.4972");
+          return {label:"Terlalu matang", jalur:jalur};
+        } else { jalur.push("terang > 91.4972");
+          if (hue <= 41.4865) { jalur.push("hue <= 41.4865");
+            return {label:"Terlalu matang", jalur:jalur};
+          } else { jalur.push("hue > 41.4865");
+            return {label:"Setengah matang", jalur:jalur};
+          }
+        }
+      } else { jalur.push("hue > 54.2954");
+        if (sat <= 57.5895) { jalur.push("sat <= 57.5895");
+          return {label:"Terlalu matang", jalur:jalur};
+        } else { jalur.push("sat > 57.5895");
+          if (sat <= 81.1972) { jalur.push("sat <= 81.1972");
+            return {label:"Mentah", jalur:jalur};
+          } else { jalur.push("sat > 81.1972");
+            return {label:"Setengah matang", jalur:jalur};
+          }
+        }
       }
     }
+  } else { jalur.push("hue > 58.8465");
+    if (bercak <= 0.4162) { jalur.push("bercak <= 0.4162");
+      return {label:"Mentah", jalur:jalur};
+    } else { jalur.push("bercak > 0.4162");
+      return {label:"Terlalu matang", jalur:jalur};
+    }
+  }
   }
   var CLS_LABEL = { "Mentah":"mentah", "Setengah matang":"setengah",
                     "Matang":"matang", "Terlalu matang":"terlalu" };
   /* samakan bentuk hasil model kamera dengan hasil pohon sensor untuk tampilan */
-  function hasilKamera(r, g, b, hue){
-    var h = predictKamera(r, g, b, hue);
+  function hasilKamera(r, g, b, hue, bercak){
+    var h = predictKamera(r, g, b, hue, bercak);
     return { label:h.label, cls:CLS_LABEL[h.label] || "", leaf:null, path:h.jalur };
   }
   function fmt(n){ return (Math.round(n*10)/10).toString().replace(".", ","); }
@@ -789,7 +819,7 @@
       stats.masuk++;
       /* data kamera/upload memakai model khusus kamera; ESP/simulasi pohon sensor */
       var dariKamera = sumber === "KAMERA" || sumber === "UPLOAD";
-      var hasil = dariKamera ? hasilKamera(r, g, b, hue) : predict(r, g, hue);
+      var hasil = dariKamera ? hasilKamera(r, g, b, hue, Number(data.bercak)) : predict(r, g, hue);
       var cocok = null;
       if (status){
         cocok = norm(status) === norm(hasil.label);
@@ -1027,16 +1057,27 @@
     var data = canvas.getContext("2d").getImageData(x, y, w, h).data;
     var step = Math.max(1, Math.floor((w * h) / 20000));
     var sr=0, sg=0, sb=0, n=0, fr=0, fg=0, fb=0, fn=0;
+    var jmlGelap=0, jmlBercakBasis=0;
     for (var i = 0; i < w * h; i += step){
       var r = data[i*4], g = data[i*4+1], b = data[i*4+2];
       sr+=r; sg+=g; sb+=b; n++;
       /* utamakan piksel berwarna (kulit pisang), abaikan latar pucat/gelap */
       var mx = Math.max(r,g,b), mn = Math.min(r,g,b);
       if (mx - mn >= 25 && mx >= 35){ fr+=r; fg+=g; fb+=b; fn++; }
+      /* fitur bercak v3 — rumus persis training:
+         berwarna: saturasi>=0,25 dan 25<=max<=250;
+         gelap: 8<=max<=50, R>=G-5, G>=B-5, R-B>=5;
+         bercak = gelap / (berwarna ATAU gelap) */
+      var satPiksel = mx > 0 ? (mx - mn) / mx : 0;
+      var berwarna = satPiksel >= 0.25 && mx >= 25 && mx <= 250;
+      var gelap = mx >= 8 && mx <= 50 && r >= g - 5 && g >= b - 5 && (r - b) >= 5;
+      if (gelap) jmlGelap++;
+      if (berwarna || gelap) jmlBercakBasis++;
     }
+    var bercak = jmlBercakBasis > 0 ? jmlGelap / jmlBercakBasis : 0;
     if (fn >= Math.max(20, n * 0.05))
-      return { r:Math.round(fr/fn), g:Math.round(fg/fn), b:Math.round(fb/fn) };
-    return { r:Math.round(sr/n), g:Math.round(sg/n), b:Math.round(sb/n) };
+      return { r:Math.round(fr/fn), g:Math.round(fg/fn), b:Math.round(fb/fn), bercak:bercak };
+    return { r:Math.round(sr/n), g:Math.round(sg/n), b:Math.round(sb/n), bercak:bercak };
   }
   function showCamAlert(title, msg){
     var el = $("camAlert");
@@ -1047,12 +1088,13 @@
     $("camAlert").style.display = "none";
     $("camSent").style.display = "none";
   }
-  function publishReading(r, g, b, hue, status, sumber){
+  function publishReading(r, g, b, hue, status, sumber, bercak){
     return new Promise(function(resolve){
       if (!mqttClient || !mqttConnected){ resolve(false); return; }
       /* JSON persis format ESP — Colab sel 6 yang mengolahnya */
       var payload = JSON.stringify({
-        r:r, g:g, b:b, hue:Math.round(hue*10)/10, status:status, sumber:sumber
+        r:r, g:g, b:b, hue:Math.round(hue*10)/10, status:status, sumber:sumber,
+        bercak:Math.round((bercak||0)*10000)/10000
       });
       mqttClient.publish(TOPIC, payload, { qos:0 }, function(err){ resolve(!err); });
     });
@@ -1064,7 +1106,7 @@
       $("uploadPreview").hidden;
     $("btnCamOn").disabled = busy || !!camStream;
   }
-  function renderCamResult(r, g, b, hue, status, hasil, det){
+  function renderCamResult(r, g, b, hue, status, hasil, det, bercak){
     $("camSwatch").style.background = hex(r,g,b);
     $("camSwatchHex").textContent = hex(r,g,b) + " · RGB " + r + "," + g + "," + b;
     var pt = $("camPredText");
@@ -1077,6 +1119,7 @@
     $("camHue").innerHTML = fmt(hue) + "<small> °</small>";
     $("camStatusVal").textContent = status;
     $("camMlVal").textContent = hasil.label;
+    $("camBercak").textContent = fmt((bercak||0)*100) + "%";
     highlightLeaf(hasil.leaf);
     $("pathTitle").textContent = "Jalur keputusan data terakhir (model kamera)";
     $("pathList").innerHTML = hasil.path.map(function(s){
@@ -1127,10 +1170,10 @@
         var col = averageColor(canvas, det.bbox);
         var hue = rgbToHue(col.r, col.g, col.b);
         var status = statusFromHue(hue); /* status aturan hue yang dikirim ke MQTT: tetap */
-        var hasil = hasilKamera(col.r, col.g, col.b, hue); /* prediksi ML: model kamera */
-        renderCamResult(col.r, col.g, col.b, hue, status, hasil, det);
+        var hasil = hasilKamera(col.r, col.g, col.b, hue, col.bercak); /* prediksi ML: model kamera v3 */
+        renderCamResult(col.r, col.g, col.b, hue, status, hasil, det, col.bercak);
         $("camStatus").textContent = "Pisang terdeteksi — mengirim data ke MQTT…";
-        return publishReading(col.r, col.g, col.b, hue, status, sumber)
+        return publishReading(col.r, col.g, col.b, hue, status, sumber, col.bercak)
           .then(function(sent){
             if (!sent){
               showCamAlert("Klasifikasi berhasil, tetapi data belum terkirim",
@@ -1141,7 +1184,7 @@
             var box = $("camSent");
             box.innerHTML = "<b>✓ Terkirim ke Colab &amp; Power BI</b>" +
               "Status " + escapeHtml(status) + " · prediksi ML " + escapeHtml(hasil.label) +
-              " · RGB " + col.r + "," + col.g + "," + col.b + " · hue " + fmt(hue) + "°." +
+              " · RGB " + col.r + "," + col.g + "," + col.b + " · hue " + fmt(hue) + "° · bercak gelap " + fmt(col.bercak*100) + "%." +
               " Data diterbitkan ke MQTT; Colab membersihkannya, menyimpan ke MongoDB, dan push ke Power BI" +
               " (pastikan Colab sel 6 sedang berjalan). Catatannya muncul di riwayat di bawah.";
             box.style.display = "block";
