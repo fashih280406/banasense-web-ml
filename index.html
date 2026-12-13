@@ -337,6 +337,7 @@
   <section id="kamera" aria-label="Deteksi lewat kamera atau gambar">
     <h2>Deteksi lewat kamera / gambar</h2>
     <p class="lead">Pengganti ESP + sensor warna. Kamera (atau gambar yang diunggah) dicek dulu dengan model deteksi objek <b>COCO-SSD</b> — hanya pisang yang boleh lanjut. Warna rata-rata pisang dibaca, hue dihitung, lalu datanya dikirim ke MQTT untuk diolah Colab menjadi data bersih dan diteruskan ke Power&nbsp;BI. Warna kamera tergantung pencahayaan, jadi arahkan pisang ke cahaya yang terang dan merata.</p>
+    <p class="lead" style="font-size:14.5px;margin-top:-8px">Prediksi ML di tab ini memakai <b>model khusus kamera</b> yang terkalibrasi ke skala warna kamera, dilatih dari dataset publik <b>BananaImageBD</b> (CC-BY-4.0, data sekunder) dengan akurasi test <b>95,7%</b> pada dataset itu. Hasil kamera nyata tetap tergantung pencahayaan. Mode ESP tetap memakai model sensor TCS3200.</p>
     <div class="cam-grid">
       <div class="card">
         <div class="stage-box" id="stageBox">
@@ -378,7 +379,7 @@
           <div><div class="k">RGB terbaca</div><div class="v" id="camRgb" style="font-size:20px;padding-top:4px">—</div></div>
           <div><div class="k">Sudut warna / hue</div><div class="v" id="camHue">–<small> °</small></div></div>
           <div><div class="k">Status (aturan hue)</div><div class="v" id="camStatusVal" style="font-size:20px;padding-top:4px">—</div></div>
-          <div><div class="k">Prediksi ML</div><div class="v" id="camMlVal" style="font-size:20px;padding-top:4px">—</div></div>
+          <div><div class="k">Prediksi ML (model kamera)</div><div class="v" id="camMlVal" style="font-size:20px;padding-top:4px">—</div></div>
         </div>
         <p class="lead" style="margin:16px 0 0;font-size:14.5px">Data yang dikirim persis format ESP: <span class="mono">{"r","g","b","hue","status","sumber"}</span> ke topik <span class="mono">pcr/24trkb/kelompok6</span>. Colab sel 6 membersihkannya, memprediksi, menyimpan ke MongoDB, lalu push ke Power&nbsp;BI. Hasilnya juga muncul di dashboard, grafik, dan riwayat di bawah sebagai sumber <b>KAMERA</b> / <b>UPLOAD</b>.</p>
       </div>
@@ -401,7 +402,7 @@
           <div class="leaf mentah" data-leaf="mentah-hue"><div class="cond">sudut_warna &gt; 75</div><div class="cls">Mentah</div></div>
         </div>
         <div class="path">
-          <b>Jalur keputusan data terakhir</b>
+          <b id="pathTitle">Jalur keputusan data terakhir</b>
           <ol id="pathList"><li style="color:var(--muted)">Belum ada data yang diproses.</li></ol>
         </div>
       </div>
@@ -416,7 +417,7 @@
       <div class="stat"><div class="num" id="stTotal">0</div><div class="lbl">Total diterima</div></div>
       <div class="stat masuk"><div class="num" id="stMasuk">0</div><div class="lbl">Masuk (bersih)</div></div>
       <div class="stat buang"><div class="num" id="stBuang">0</div><div class="lbl">Dibuang (kotor)</div></div>
-      <div class="stat"><div class="num" id="stCocok">—</div><div class="lbl">Prediksi cocok status ESP</div></div>
+      <div class="stat"><div class="num" id="stCocok">—</div><div class="lbl">Prediksi cocok status</div></div>
     </div>
     <div class="last-discard" id="lastDiscard"></div>
     <p class="lead" style="margin-top:14px">Aturan bersihnya sama dengan di Colab — data dibuang bila status <span class="mono">"Tidak ada buah"</span>, RGB <span class="mono">0,0,0</span>, atau saturasi <span class="mono">255,255,255</span>. Data bersih yang sama disimpan Colab ke MongoDB <span class="mono">banasense.data_buah_streaming</span>.</p>
@@ -597,6 +598,49 @@
     path.push("sudut_warna = " + fmt(hue) + "° > 75 → daun Mentah");
     return { label:"Mentah", cls:"mentah", leaf:"mentah-hue", path:path };
   }
+  /* model khusus kamera (terkalibrasi skala warna kamera), dilatih dari
+     dataset publik BananaImageBD (CC-BY-4.0, data sekunder), akurasi test 95,7%.
+     HANYA untuk tab Mode Kamera/Gambar; mode ESP tetap pohon sensor di atas. */
+  function predictKamera(r, g, b, hue) {
+    const r_per_g = r / Math.max(g, 1);
+    const jalur = [];
+    if (hue <= 58.8465) { jalur.push("hue <= 58.8465");
+      if (g <= 99.132) { jalur.push("g <= 99.132");
+        if (g <= 94.2013) { jalur.push("g <= 94.2013");
+          return {label:"Terlalu matang", jalur:jalur};
+        } else { jalur.push("g > 94.2013");
+          if (r <= 107.1141) { jalur.push("r <= 107.1141");
+            return {label:"Setengah matang", jalur:jalur};
+          } else { jalur.push("r > 107.1141");
+            return {label:"Terlalu matang", jalur:jalur};
+          }
+        }
+      } else { jalur.push("g > 99.132");
+        if (r_per_g <= 1.1564) { jalur.push("r_per_g <= 1.1564");
+          return {label:"Setengah matang", jalur:jalur};
+        } else { jalur.push("r_per_g > 1.1564");
+          if (r <= 139.1448) { jalur.push("r <= 139.1448");
+            return {label:"Setengah matang", jalur:jalur};
+          } else { jalur.push("r > 139.1448");
+            return {label:"Matang", jalur:jalur};
+          }
+        }
+      }
+    } else { jalur.push("hue > 58.8465");
+      if (g <= 55.4781) { jalur.push("g <= 55.4781");
+        return {label:"Terlalu matang", jalur:jalur};
+      } else { jalur.push("g > 55.4781");
+        return {label:"Mentah", jalur:jalur};
+      }
+    }
+  }
+  var CLS_LABEL = { "Mentah":"mentah", "Setengah matang":"setengah",
+                    "Matang":"matang", "Terlalu matang":"terlalu" };
+  /* samakan bentuk hasil model kamera dengan hasil pohon sensor untuk tampilan */
+  function hasilKamera(r, g, b, hue){
+    var h = predictKamera(r, g, b, hue);
+    return { label:h.label, cls:CLS_LABEL[h.label] || "", leaf:null, path:h.jalur };
+  }
   function fmt(n){ return (Math.round(n*10)/10).toString().replace(".", ","); }
   function rgbToHue(r,g,b){
     r/=255; g/=255; b/=255;
@@ -715,7 +759,9 @@
       records.unshift({r:r,g:g,b:b,hue:hue,status:status,sumber:sumber,waktu:waktu,dibuang:true,prediksi:""});
     } else {
       stats.masuk++;
-      var hasil = predict(r, g, hue);
+      /* data kamera/upload memakai model khusus kamera; ESP/simulasi pohon sensor */
+      var dariKamera = sumber === "KAMERA" || sumber === "UPLOAD";
+      var hasil = dariKamera ? hasilKamera(r, g, b, hue) : predict(r, g, hue);
       var cocok = null;
       if (status){
         cocok = norm(status) === norm(hasil.label);
@@ -734,7 +780,8 @@
       else {
         pill.style.display = "inline-block";
         pill.className = "pill " + (cocok ? "ok" : "no");
-        pill.textContent = cocok ? "✓ Cocok dengan status ESP" : "✗ Beda dengan status ESP";
+        pill.textContent = (cocok ? "✓ Cocok dengan " : "✗ Beda dengan ") +
+          (dariKamera ? "status aturan hue" : "status ESP");
         pill.style.marginLeft = "8px";
       }
       $("barR").style.width = (r/255*100)+"%";
@@ -748,6 +795,8 @@
       $("valRipe").textContent = ripe+"%";
       $("vHue").innerHTML = fmt(hue) + "<small> °</small>";
       $("vTime").textContent = waktu;
+      $("pathTitle").textContent = "Jalur keputusan data terakhir" +
+        (dariKamera ? " (model kamera)" : " (model sensor ESP)");
       $("pathList").innerHTML = hasil.path.map(function(s){
         return '<li><span class="mono">'+escapeHtml(s)+'</span></li>';
       }).join("") + '<li>Hasil: <b>'+hasil.label+'</b></li>';
@@ -1001,6 +1050,7 @@
     $("camStatusVal").textContent = status;
     $("camMlVal").textContent = hasil.label;
     highlightLeaf(hasil.leaf);
+    $("pathTitle").textContent = "Jalur keputusan data terakhir (model kamera)";
     $("pathList").innerHTML = hasil.path.map(function(s){
       return '<li><span class="mono">'+escapeHtml(s)+'</span></li>';
     }).join("") + '<li>Hasil: <b>'+hasil.label+'</b></li>';
@@ -1048,8 +1098,8 @@
         }
         var col = averageColor(canvas, det.bbox);
         var hue = rgbToHue(col.r, col.g, col.b);
-        var status = statusFromHue(hue);
-        var hasil = predict(col.r, col.g, hue);
+        var status = statusFromHue(hue); /* status aturan hue yang dikirim ke MQTT: tetap */
+        var hasil = hasilKamera(col.r, col.g, col.b, hue); /* prediksi ML: model kamera */
         renderCamResult(col.r, col.g, col.b, hue, status, hasil, det);
         $("camStatus").textContent = "Pisang terdeteksi — mengirim data ke MQTT…";
         return publishReading(col.r, col.g, col.b, hue, status, sumber)
