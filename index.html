@@ -1209,6 +1209,62 @@
       return '<li><span class="mono">'+escapeHtml(s)+'</span></li>';
     }).join("") + '<li>Hasil: <b>'+hasil.label+'</b></li>';
   }
+  /* hasil lama dibersihkan saat deteksi gagal, supaya panel kanan tidak
+     menampilkan klasifikasi sebelumnya yang bertentangan dengan status */
+  function resetCamResult(){
+    $("camSwatch").style.background = "";
+    $("camSwatchHex").textContent = "menunggu klasifikasi…";
+    var pt = $("camPredText");
+    pt.textContent = "Belum terdeteksi";
+    pt.className = "big-status";
+    $("camPredSub").textContent = "Arahkan pisang memenuhi layar, tahan sebentar, lalu klik “Ambil & Klasifikasi” lagi.";
+    $("camDetectLine").innerHTML = "";
+    $("camRgb").textContent = "—";
+    $("camHue").innerHTML = "–<small> °</small>";
+    $("camStatusVal").textContent = "—";
+    $("camMlVal").textContent = "—";
+    $("camBercak").textContent = "—";
+  }
+  function tunggu(ms){ return new Promise(function(res){ setTimeout(res, ms); }); }
+  /* Deteksi multi-frame: satu frame kamera gampang goyang/blur sehingga
+     pisang yang jelas pun bisa terlewat. Kamera dicoba sampai 6 frame;
+     frame yang dipakai untuk warna adalah frame yang sama dengan yang
+     terdeteksi (snapshot canvas), bukan frame video sesudahnya.
+     minScore detect diturunkan ke 0,2 — bawaan COCO-SSD 0,5 membuang
+     kandidat pisang berkeyakinan 30–49% sebelum sempat dicek di sini. */
+  function detectBanana(model, el, isVideo){
+    var percobaanMaks = isVideo ? 6 : 1;
+    var terbaik = null; /* {det, canvas, srcW, srcH} */
+    var predsTerakhir = [];
+    function coba(ke){
+      var srcW = isVideo ? el.videoWidth : el.naturalWidth;
+      var srcH = isVideo ? el.videoHeight : el.naturalHeight;
+      if (!srcW || !srcH){
+        if (ke >= percobaanMaks) return Promise.resolve(null);
+        return tunggu(300).then(function(){ return coba(ke + 1); });
+      }
+      var canvas = document.createElement("canvas");
+      canvas.width = srcW; canvas.height = srcH;
+      canvas.getContext("2d").drawImage(el, 0, 0, srcW, srcH);
+      if (isVideo && percobaanMaks > 1)
+        $("camStatus").textContent = "Mendeteksi pisang… tahan pisang tetap di layar (percobaan " +
+          ke + "/" + percobaanMaks + ")";
+      return model.detect(canvas, 20, 0.2).then(function(preds){
+        predsTerakhir = preds;
+        var bananas = preds.filter(function(p){ return p.class === "banana"; })
+          .sort(function(a,b){ return b.score - a.score; });
+        if (bananas.length && (!terbaik || bananas[0].score > terbaik.det.score))
+          terbaik = { det:bananas[0], canvas:canvas, srcW:srcW, srcH:srcH };
+        if (terbaik && terbaik.det.score >= 0.55) return terbaik;
+        if (ke >= percobaanMaks)
+          return (terbaik && terbaik.det.score >= 0.30) ? terbaik : null;
+        return tunggu(300).then(function(){ return coba(ke + 1); });
+      });
+    }
+    return coba(1).then(function(hasil){
+      return { hasil:hasil, preds:predsTerakhir };
+    });
+  }
   /* alur bersama kamera & upload. Mengembalikan true bila pisang terklasifikasi DAN terkirim. */
   function classifySource(el, sumber, isVideo){
     if (camBusy) return Promise.resolve(false);
@@ -1216,27 +1272,22 @@
     setCamBusy(true);
     $("camStatus").textContent = "Mendeteksi apakah ini pisang…";
     return ensureModel()
-      .then(function(model){ return model.detect(el); })
-      .then(function(preds){
-        var bananas = preds.filter(function(p){
-          return p.class === "banana" && p.score >= 0.35;
-        }).sort(function(a,b){ return b.score - a.score; });
-        if (!bananas.length){
-          var seen = preds.slice(0,3).map(function(p){
+      .then(function(model){ return detectBanana(model, el, isVideo); })
+      .then(function(r){
+        if (!r.hasil){
+          var seen = r.preds.slice(0,3).map(function(p){
             return p.class + " (" + Math.round(p.score*100) + "%)";
           }).join(", ");
+          resetCamResult();
           showCamAlert("Hanya bisa mengklasifikasi kematangan buah pisang",
-            "Yang terdeteksi bukan pisang" + (seen ? " — terdeteksi: " + seen + "." : ".") +
-            " Arahkan pisang memenuhi layar / unggah gambar pisang yang jelas, lalu coba lagi. Tidak ada data yang dikirim.");
-          $("camStatus").textContent = "Bukan pisang — klasifikasi dibatalkan, tidak ada data terkirim.";
+            "Pisang belum terdeteksi" + (seen ? " — yang terlihat: " + seen + "." : ".") +
+            " Dekatkan pisang sampai memenuhi layar, hindari pantulan cahaya, tahan sebentar, lalu coba lagi. Tidak ada data yang dikirim.");
+          $("camStatus").textContent = "Pisang belum terdeteksi — klasifikasi dibatalkan, tidak ada data terkirim.";
           return false;
         }
-        var det = bananas[0];
-        var srcW = isVideo ? el.videoWidth : el.naturalWidth;
-        var srcH = isVideo ? el.videoHeight : el.naturalHeight;
-        var canvas = document.createElement("canvas");
-        canvas.width = srcW; canvas.height = srcH;
-        canvas.getContext("2d").drawImage(el, 0, 0, srcW, srcH);
+        var det = r.hasil.det;
+        var srcW = r.hasil.srcW, srcH = r.hasil.srcH;
+        var canvas = r.hasil.canvas;
         if (isVideo){ /* snapshot + kotak deteksi, ditampilkan setelah kamera tertutup */
           var snap = $("snapCanvas");
           snap.width = srcW; snap.height = srcH;
@@ -1306,7 +1357,8 @@
       return;
     }
     $("camStatus").textContent = "Meminta izin kamera…";
-    navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment" }, audio:false })
+    navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment",
+        width:{ ideal:1280 }, height:{ ideal:720 } }, audio:false })
       .catch(function(){ return navigator.mediaDevices.getUserMedia({ video:true, audio:false }); })
       .then(function(stream){
         camStream = stream;
