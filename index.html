@@ -395,7 +395,7 @@
   <section id="kamera" aria-label="Deteksi lewat kamera atau gambar">
     <h2>Deteksi lewat kamera / gambar</h2>
     <p class="lead">Pengganti ESP + sensor warna. Kamera (atau gambar yang diunggah) dicek dulu dengan model deteksi objek <b>COCO-SSD</b> — hanya pisang yang boleh lanjut. Warna rata-rata pisang dibaca, hue dihitung, lalu datanya dikirim ke MQTT untuk diolah Colab menjadi data bersih dan diteruskan ke Power&nbsp;BI. Warna kamera tergantung pencahayaan, jadi arahkan pisang ke cahaya yang terang dan merata.</p>
-    <p class="lead" style="font-size:14.5px;margin-top:-8px">Prediksi ML di tab ini memakai <b>model khusus kamera</b> yang terkalibrasi ke skala warna kamera, dilatih dari dataset publik <b>BananaImageBD</b> (CC-BY-4.0, data sekunder) dengan akurasi test <b>96,3%</b> pada dataset itu. Hasil kamera nyata tetap tergantung pencahayaan. Mode ESP tetap memakai model sensor TCS3200.</p>
+    <p class="lead" style="font-size:14.5px;margin-top:-8px">Prediksi ML di tab ini memakai <b>model khusus kamera</b> yang terkalibrasi ke skala warna kamera, dilatih dari dataset publik <b>BananaImageBD</b> (CC-BY-4.0, data sekunder) dengan akurasi test <b>96,3%</b> pada dataset itu, ditambah kalibrasi warna kuning pucat khas foto layar/webcam supaya pisang matang tidak terbaca terlalu matang. Hasil kamera nyata tetap tergantung pencahayaan. Mode ESP tetap memakai model sensor TCS3200.</p>
     <div class="cam-grid">
       <div class="card">
         <div class="stage-box" id="stageBox">
@@ -661,7 +661,12 @@
      proporsi bercak cokelat-gelap, termasuk bercak yang terangkat
      jadi abu-cokelat saat difoto lewat layar HP), dilatih dari dataset publik BananaImageBD
      (CC-BY-4.0, data sekunder), akurasi test 96,3%.
-     HANYA untuk tab Mode Kamera/Gambar; mode ESP tetap pohon sensor di atas. */
+     HANYA untuk tab Mode Kamera/Gambar; mode ESP tetap pohon sensor di atas.
+     Ditambah kalibrasi layar/webcam di bawah: pisang kuning terang yang
+     difoto lewat layar HP warnanya pucat (saturasi rendah) dan di pohon
+     v4 jatuh ke daun "Terlalu matang" (hue > 49,7 & sat <= 28,4),
+     padahal kulit terlalu matang itu cokelat gelap (hue rendah, terang
+     rendah, bercak banyak) — bukan kuning terang pucat. */
   function predictKamera(r, g, b, hue, bercak) {
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
     const sat = mx > 0 ? (mx - mn) / mx * 100 : 0;
@@ -669,6 +674,18 @@
     const terang = (r + g + b) / 3;
     bercak = (typeof bercak === "number" && isFinite(bercak)) ? bercak : 0;
     const jalur = [];
+    /* kalibrasi kuning pucat layar/webcam: terang, hue kuning, saturasi
+       rendah karena terangkat layar/cahaya, bercak gelap tidak dominan
+       -> Matang, jangan sampai jadi Terlalu matang. Pisang terlalu
+       matang sungguhan tidak lolos saringan ini (hue-nya cokelat
+       <= ~42 dan/atau terang-nya rendah dan/atau bercaknya banyak). */
+    if (terang >= 118 && hue >= 43 && hue <= 58 && sat <= 34 && bercak <= 0.15) {
+      jalur.push("kalibrasi layar/webcam: kuning terang pucat (terang " +
+        Math.round(terang) + ", hue " + Math.round(hue) + ", sat " +
+        Math.round(sat) + "%, bercak " + Math.round(bercak * 100) +
+        "%) -> Matang");
+      return {label:"Matang", jalur:jalur};
+    }
     if (r_per_g <= 0.9919) { jalur.push("r_per_g <= 0.9919");
       if (terang <= 38.5764) { jalur.push("terang <= 38.5764");
         return {label:"Terlalu matang", jalur:jalur};
@@ -1135,31 +1152,56 @@
     if (w <= 0 || h <= 0){ x = 0; y = 0; w = canvas.width; h = canvas.height; }
     var data = canvas.getContext("2d").getImageData(x, y, w, h).data;
     var step = Math.max(1, Math.floor((w * h) / 20000));
-    var sr=0, sg=0, sb=0, n=0, fr=0, fg=0, fb=0, fn=0;
+    var sr=0, sg=0, sb=0, n=0;
+    /* Warna rata-rata diambil bertingkat, dari yang paling mirip kulit
+       pisang. Kotak deteksi selalu ikut memuat latar (putih layar HP,
+       dinding, UI gelap) — kalau latar pucat ikut dirata-rata, kuning
+       pisang matang terangkat jadi abu-krem desaturasi (mis. terbaca
+       161,158,131) dan model kamera mengira itu terlalu matang.
+       Kulit pisang: hue cokelat-kuning-hijau (10..115) dan biru paling
+       rendah (b <= r dan b <= g). Tingkat 1 menuntut saturasi >= 0,22;
+       kalau pisangnya memang pucat semua (layar/webcam), turun ke
+       tingkat 2 (saturasi >= 0,14), lalu tingkat 3 (aturan lama). */
+    var tingkat = [
+      {r:0, g:0, b:0, n:0}, {r:0, g:0, b:0, n:0}, {r:0, g:0, b:0, n:0}
+    ];
     var jmlCokelat=0, jmlBercakBasis=0;
     for (var i = 0; i < w * h; i += step){
       var r = data[i*4], g = data[i*4+1], b = data[i*4+2];
       sr+=r; sg+=g; sb+=b; n++;
-      /* utamakan piksel berwarna (kulit pisang), abaikan latar pucat/gelap */
       var mx = Math.max(r,g,b), mn = Math.min(r,g,b);
-      if (mx - mn >= 25 && mx >= 35){ fr+=r; fg+=g; fb+=b; fn++; }
-      /* fitur bercak v4 — rumus persis training:
+      var satPiksel = mx > 0 ? (mx - mn) / mx : 0;
+      var huePiksel = rgbToHue(r, g, b);
+      var miripKulit = huePiksel >= 10 && huePiksel <= 115 && b <= r && b <= g;
+      if (miripKulit && satPiksel >= 0.22 && mx >= 40 && mx <= 252){
+        tingkat[0].r+=r; tingkat[0].g+=g; tingkat[0].b+=b; tingkat[0].n++;
+      }
+      if (miripKulit && satPiksel >= 0.14 && mx >= 35){
+        tingkat[1].r+=r; tingkat[1].g+=g; tingkat[1].b+=b; tingkat[1].n++;
+      }
+      if (mx - mn >= 25 && mx >= 35){
+        tingkat[2].r+=r; tingkat[2].g+=g; tingkat[2].b+=b; tingkat[2].n++;
+      }
+      /* fitur bercak v4 — rumus persis training (tidak diubah):
          berwarna: saturasi>=0,25 dan 25<=max<=250;
          cokelat-gelap: max<=110, hue piksel 5..42, saturasi>=0,25, R>G>B
            (menangkap bercak hitam yang terangkat jadi cokelat gelap
             saat difoto lewat layar HP, bukan cuma hitam pekat);
          bercak = cokelat / (berwarna ATAU cokelat) */
-      var satPiksel = mx > 0 ? (mx - mn) / mx : 0;
       var berwarna = satPiksel >= 0.25 && mx >= 25 && mx <= 250;
-      var huePiksel = rgbToHue(r, g, b);
       var cokelat = mx <= 110 && huePiksel >= 5 && huePiksel <= 42 &&
                     satPiksel >= 0.25 && r > g && g > b;
       if (cokelat) jmlCokelat++;
       if (berwarna || cokelat) jmlBercakBasis++;
     }
     var bercak = jmlBercakBasis > 0 ? jmlCokelat / jmlBercakBasis : 0;
-    if (fn >= Math.max(20, n * 0.05))
-      return { r:Math.round(fr/fn), g:Math.round(fg/fn), b:Math.round(fb/fn), bercak:bercak };
+    for (var t = 0; t < tingkat.length; t++){
+      var ambang = t < 2 ? Math.max(20, n * 0.03) : Math.max(20, n * 0.05);
+      if (tingkat[t].n >= ambang)
+        return { r:Math.round(tingkat[t].r/tingkat[t].n),
+                 g:Math.round(tingkat[t].g/tingkat[t].n),
+                 b:Math.round(tingkat[t].b/tingkat[t].n), bercak:bercak };
+    }
     return { r:Math.round(sr/n), g:Math.round(sg/n), b:Math.round(sb/n), bercak:bercak };
   }
   function showCamAlert(title, msg){
